@@ -103,11 +103,32 @@ def flow_all():
     evaluate_model()
 
 
+
+@task(name="start-api")
+def start_api():
+    _run([
+        PYTHON,
+        "-m",
+        "uvicorn",
+        "app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8000",
+    ])
+
+
+@flow(name="api", log_prints=True)
+def flow_api():
+    start_api()
+
+
 FLOWS = {
     "code": flow_code,
     "train": flow_train,
     "entrainement": flow_train,
     "evaluate": flow_evaluate,
+    "api": flow_api,
     "all": flow_all,
 }
 
@@ -117,3 +138,45 @@ if __name__ == "__main__":
     parser.add_argument("--flow", choices=FLOWS.keys(), default="all")
     args = parser.parse_args()
     FLOWS[args.flow]()
+DOCKER_USERNAME = "yasminemansour1806"
+IMAGE_NAME = "yasmine_mansour_4das_mlops"
+TAG = "latest"
+FULL_IMAGE_NAME = f"{DOCKER_USERNAME}/{IMAGE_NAME}:{TAG}"
+CONTAINER_NAME = "api_mlops_cd_container"
+
+@task(name="Build Docker Image", log_prints=True)
+def build_docker_image():
+    print(f"Construction de l'image Docker : {IMAGE_NAME}...")
+    subprocess.run(["docker", "build", "-t", IMAGE_NAME, "."], check=True)
+    print("Image construite avec succès.")
+
+@task(name="Tag and Push Docker Image", log_prints=True)
+def push_docker_image():
+    print(f"Tagging de l'image en {FULL_IMAGE_NAME}...")
+    subprocess.run(["docker", "tag", IMAGE_NAME, FULL_IMAGE_NAME], check=True)
+    print(f"Publication vers Docker Hub : {FULL_IMAGE_NAME}...")
+    subprocess.run(["docker", "push", FULL_IMAGE_NAME], check=True)
+    print("Image publiée sur Docker Hub avec succès.")
+
+@task(name="Run Docker Container", log_prints=True)
+def run_docker_container():
+    print(f"Arrêt des anciens conteneurs sur le port 8000...")
+    subprocess.run(["docker", "rm", "-f", "api_mlops_container"], check=False)
+    subprocess.run(["docker", "rm", "-f", CONTAINER_NAME], check=False)
+    print(f"Lancement du conteneur {CONTAINER_NAME} sur le port 8000...")
+    subprocess.run([
+        "docker", "run", "-d",
+        "-p", "8000:8000",
+        "--name", CONTAINER_NAME,
+        FULL_IMAGE_NAME
+    ], check=True)
+    print("Conteneur démarré avec succès.")
+
+@flow(name="CD_Docker_Deployment_Flow", log_prints=True)
+def cd_pipeline():
+    build_docker_image()
+    push_docker_image()
+    run_docker_container()
+
+if __name__ == "__main__":
+    cd_pipeline()

@@ -1,5 +1,11 @@
 import os
 import joblib
+import mlflow
+import mlflow.sklearn
+
+mlflow.set_tracking_uri("sqlite:///mlflow.db")
+mlflow.set_experiment("readmission-diabetiques")
+
 import numpy as np
 import pandas as pd
 
@@ -280,6 +286,17 @@ def train_model():
 
     joblib.dump(model, "outputs/model.joblib")
     print("Modèle entraîné : RandomForestClassifier")
+
+    clf = model.named_steps.get("clf", model)
+    with mlflow.start_run(run_name="random_forest_pipeline", nested=True):
+        mlflow.log_param("model_type", type(clf).__name__)
+        mlflow.log_param("n_estimators", getattr(clf, "n_estimators", "default"))
+        mlflow.log_param("min_samples_leaf", getattr(clf, "min_samples_leaf", "default"))
+        mlflow.log_param("class_weight", str(getattr(clf, "class_weight", None)))
+        mlflow.log_param("random_state", getattr(clf, "random_state", None))
+        mlflow.sklearn.log_model(model, name="model", skops_trusted_types=["sklearn.tree._tree.Tree"])
+        mlflow.log_artifact("outputs/model.joblib")
+
     return model
 
 
@@ -304,6 +321,16 @@ def evaluate_model():
     print("PR-AUC    :", round(average_precision_score(y_test, probabilities), 3))
     print("\nMatrice de confusion :")
     print(confusion_matrix(y_test, predictions))
+
+    active_run = mlflow.active_run()
+    run_ctx = mlflow.start_run(run_name="evaluation_metrics") if active_run is None else mlflow.start_run(run_id=active_run.info.run_id)
+    with run_ctx:
+        mlflow.log_metric("accuracy", float(accuracy_score(y_test, predictions)))
+        mlflow.log_metric("recall", float(recall_score(y_test, predictions)))
+        mlflow.log_metric("precision", float(precision_score(y_test, predictions, zero_division=0)))
+        mlflow.log_metric("f1_score", float(f1_score(y_test, predictions)))
+        mlflow.log_metric("roc_auc", float(roc_auc_score(y_test, probabilities)))
+        mlflow.log_metric("pr_auc", float(average_precision_score(y_test, probabilities)))
 
 
 def load_model():
